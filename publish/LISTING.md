@@ -12,6 +12,7 @@ Copy each field into the publish dialog (Plugins → Development → Component S
 | Carousel 2 | `carousel-2-variants.png` | 1920 × 1080 |
 | Carousel 3 | `carousel-3-library.png` | 1920 × 1080 |
 | Carousel 4 | `carousel-4-select.png` | 1920 × 1080 |
+| Carousel 5 | `carousel-5-file.png` | 1920 × 1080 |
 
 Sources live in `src/`. Edit them and run `./render.sh` to regenerate (needs Google Chrome).
 
@@ -21,13 +22,13 @@ Component Spotter
 
 ## Tagline
 
-See every component used on a page, counted and grouped by variant.
+See every component used on a page or in a whole file, counted and grouped by variant.
 
 ## Description
 
 Ever wondered which components a page actually uses? Component Spotter gives you the answer in one click.
 
-Pick any page, press Scan, and get a list of every component on it — grouped by component set, sorted by how often it's used.
+Open the plugin and the current page is scanned straight away: a list of every component on it, grouped by component set and sorted by how often it's used. Switch pages and the list follows.
 
 **Features**
 - **Counted list** — one row per component or component set, with the number of instances on the page.
@@ -35,6 +36,7 @@ Pick any page, press Scan, and get a list of every component on it — grouped b
 - **Library, local or missing** — badges show where each component comes from, so components whose main component was deleted stand out.
 - **Library only switch** — hide local components to check how much of a page uses your design system.
 - **Nested instances** — optionally count components used inside other components, like icons inside buttons.
+- **Whole file** — switch to Whole file to count components across every page at once. It loads every page, so on large files it can take a while and only runs when you ask.
 - **Select on canvas** — click a component or variant to select every matching instance and zoom to it.
 - **Filter and copy** — search the list, or copy it as plain text for audits, docs or tickets.
 
@@ -65,10 +67,14 @@ glennvlekke@gmail.com
 Answers for Figma's data security questionnaire:
 
 - **Does the plugin make network requests?** No. `networkAccess.allowedDomains` is `["none"]`.
-- **Does it collect, store or transmit user data?** No. It reads the selected page in memory only.
+- **Does it collect, store or transmit user data?** No. It reads the current page (or, when asked, every page) in memory only.
 - **Does it use third-party services, analytics or tracking?** No.
 - **Does it require sign-in or an account?** No.
 - **Does it store data (clientStorage, pluginData)?** No.
+
+## Release notes (v2)
+
+New: scan the whole file. A **This page | Whole file** switch replaces the page dropdown, and the current page is now scanned as soon as you open the plugin and whenever you switch pages. Whole file counts components across every page; it can be slow on large files, so it only runs when you ask.
 
 ## Release notes (v1)
 

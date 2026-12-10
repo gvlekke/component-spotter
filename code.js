@@ -1,12 +1,12 @@
-// Component Spotter — lists every component used on a chosen page.
+// Component Spotter — lists every component used on the current page, or in the whole file.
 
 figma.showUI(__html__, { width: 380, height: 560, themeColors: true });
 
-function sendPages() {
+function sendPage() {
   figma.ui.postMessage({
-    type: 'pages',
-    pages: figma.root.children.map((p) => ({ id: p.id, name: p.name })),
-    currentPageId: figma.currentPage.id,
+    type: 'page',
+    page: { id: figma.currentPage.id, name: figma.currentPage.name },
+    pageCount: figma.root.children.length,
   });
 }
 
@@ -19,17 +19,20 @@ function hasInstanceAncestor(node) {
   return false;
 }
 
-async function scan(pageId, includeNested) {
-  if (pageId === '__current__') pageId = figma.currentPage.id;
-  const page = await figma.getNodeByIdAsync(pageId);
-  if (!page || page.type !== 'PAGE') {
-    figma.ui.postMessage({ type: 'error', message: 'Page not found.' });
-    return;
-  }
-  await page.loadAsync();
+async function scan(scope, includeNested, scanId) {
+  const allPages = scope === 'file';
+  const pages = allPages ? figma.root.children : [figma.currentPage];
+  const progress = (text) => figma.ui.postMessage({ type: 'progress', scanId, text });
 
-  let instances = page.findAllWithCriteria({ types: ['INSTANCE'] });
-  if (!includeNested) instances = instances.filter((n) => !hasInstanceAncestor(n));
+  let instances = [];
+  for (let p = 0; p < pages.length; p++) {
+    const page = pages[p];
+    if (allPages) progress(`Loading page ${p + 1} of ${pages.length} — "${page.name}"…`);
+    await page.loadAsync();
+    let found = page.findAllWithCriteria({ types: ['INSTANCE'] });
+    if (!includeNested) found = found.filter((n) => !hasInstanceAncestor(n));
+    for (const n of found) instances.push(n);
+  }
 
   // Grouped by component set (or standalone component).
   const groups = new Map();
@@ -72,7 +75,7 @@ async function scan(pageId, includeNested) {
       g.variants[variantName].push(inst.id);
     }
 
-    if (i % 200 === 0) figma.ui.postMessage({ type: 'progress', done: i, total });
+    if (i % 200 === 0) progress(`Checking ${i} of ${total} instances…`);
   }
 
   const components = [...groups.values()]
@@ -88,32 +91,64 @@ async function scan(pageId, includeNested) {
 
   figma.ui.postMessage({
     type: 'result',
-    pageId,
-    pageName: page.name,
+    scanId,
+    scope,
+    pageId: allPages ? null : pages[0].id,
+    pageName: allPages ? null : pages[0].name,
+    pageCount: pages.length,
     totalInstances: total,
     components,
   });
 }
 
-async function selectNodes(pageId, ids) {
-  const page = await figma.getNodeByIdAsync(pageId);
-  if (!page || page.type !== 'PAGE') return;
-  if (figma.currentPage.id !== page.id) await figma.setCurrentPageAsync(page);
+function pageOf(node) {
+  let n = node;
+  while (n && n.type !== 'PAGE') n = n.parent;
+  return n;
+}
+
+async function selectNodes(ids) {
   const nodes = (await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))).filter(Boolean);
-  figma.currentPage.selection = nodes;
-  if (nodes.length) figma.viewport.scrollAndZoomIntoView(nodes);
-  figma.notify(`Selected ${nodes.length} instance${nodes.length === 1 ? '' : 's'}`);
+
+  // Selection is per page: group by page, prefer the current one, else the page with the most.
+  const byPage = new Map(); // page id -> { page, nodes }
+  for (const n of nodes) {
+    const page = pageOf(n);
+    if (!page) continue;
+    if (!byPage.has(page.id)) byPage.set(page.id, { page, nodes: [] });
+    byPage.get(page.id).nodes.push(n);
+  }
+  if (!byPage.size) return;
+
+  let target = byPage.get(figma.currentPage.id);
+  if (!target) {
+    for (const entry of byPage.values()) {
+      if (!target || entry.nodes.length > target.nodes.length) target = entry;
+    }
+  }
+  if (figma.currentPage.id !== target.page.id) await figma.setCurrentPageAsync(target.page);
+
+  const sel = target.nodes;
+  figma.currentPage.selection = sel;
+  figma.viewport.scrollAndZoomIntoView(sel);
+
+  const elsewhere = nodes.length - sel.length;
+  const otherPages = byPage.size - 1;
+  figma.notify(
+    `Selected ${sel.length} instance${sel.length === 1 ? '' : 's'}` +
+      (elsewhere ? ` on "${target.page.name}" (${elsewhere} more on ${otherPages} other page${otherPages === 1 ? '' : 's'})` : '')
+  );
 }
 
 figma.ui.onmessage = async (msg) => {
   try {
-    if (msg.type === 'ready' || msg.type === 'refresh-pages') sendPages();
-    else if (msg.type === 'scan') await scan(msg.pageId, msg.includeNested);
-    else if (msg.type === 'select') await selectNodes(msg.pageId, msg.ids);
+    if (msg.type === 'ready') sendPage();
+    else if (msg.type === 'scan') await scan(msg.scope, msg.includeNested, msg.scanId);
+    else if (msg.type === 'select') await selectNodes(msg.ids);
     else if (msg.type === 'resize') figma.ui.resize(msg.width, msg.height);
   } catch (e) {
-    figma.ui.postMessage({ type: 'error', message: String(e && e.message ? e.message : e) });
+    figma.ui.postMessage({ type: 'error', scanId: msg && msg.scanId, message: String(e && e.message ? e.message : e) });
   }
 };
 
-figma.on('currentpagechange', sendPages);
+figma.on('currentpagechange', sendPage);

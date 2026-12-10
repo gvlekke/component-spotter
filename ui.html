@@ -14,7 +14,7 @@
     display: grid; gap: 8px;
   }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  select, input[type=search] {
+  input[type=search] {
     flex: 1; min-width: 0; height: 28px; padding: 0 8px;
     font: inherit; color: inherit;
     background: var(--figma-color-bg, #fff);
@@ -70,23 +70,44 @@
     width: 16px; height: 16px; cursor: nwse-resize;
     color: var(--figma-color-icon-tertiary, #b3b3b3);
   }
+  .seg {
+    flex: 1; display: flex; padding: 2px; gap: 2px; border-radius: 6px;
+    background: var(--figma-color-bg-secondary, #f0f0f0);
+  }
+  .seg button {
+    flex: 1; height: 24px; padding: 0 8px; font-weight: 500;
+    background: transparent; color: var(--figma-color-text-secondary, #666);
+  }
+  .seg button[aria-pressed=true] {
+    background: var(--figma-color-bg, #fff); color: var(--figma-color-text, #333);
+    box-shadow: 0 0 0 1px var(--figma-color-border, #e5e5e5);
+  }
+  .icon-btn { width: 28px; padding: 0; flex: none; font-size: 14px; }
+  .scope { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .intro { padding: 32px 24px; text-align: center; display: grid; gap: 12px; justify-items: center; }
+  .intro p { margin: 0; color: var(--figma-color-text-secondary, #666); max-width: 280px; }
+  .intro strong { color: var(--figma-color-text, #333); }
+  .controls.busy .filters { opacity: .5; pointer-events: none; }
   .empty { padding: 24px 12px; text-align: center; color: var(--figma-color-text-secondary, #666); }
 </style>
 
-<div class="controls">
+<div class="controls" id="controls">
   <div class="row">
-    <select id="page"></select>
-    <button id="scan">Scan</button>
+    <div class="seg" role="group" aria-label="Scan scope">
+      <button id="scopePage" aria-pressed="true">This page</button>
+      <button id="scopeFile" aria-pressed="false">Whole file</button>
+    </div>
+    <button id="rescan" class="secondary icon-btn" title="Scan again" aria-label="Scan again">↻</button>
   </div>
-  <div class="row">
-    <label><input type="checkbox" id="nested" /> Include nested instances</label>
+  <div id="status" class="summary">Scanning…</div>
+  <div class="row filters">
+    <label><input type="checkbox" id="nested" /> Include nested</label>
     <label><input type="checkbox" id="libraryOnly" /> Library only</label>
   </div>
-  <div class="row">
+  <div class="row filters">
     <input type="search" id="filter" placeholder="Filter components…" />
     <button id="copy" class="secondary" disabled>Copy</button>
   </div>
-  <div id="status" class="summary">Pick a page and press Scan.</div>
 </div>
 
 <ul id="list"></ul>
@@ -97,21 +118,29 @@
 
 <script>
   const $ = (id) => document.getElementById(id);
-  const pageSel = $('page'), scanBtn = $('scan'), nested = $('nested'), libraryOnly = $('libraryOnly');
+  const scopePage = $('scopePage'), scopeFile = $('scopeFile'), rescanBtn = $('rescan');
+  const nested = $('nested'), libraryOnly = $('libraryOnly'), controls = $('controls');
   const filter = $('filter'), copyBtn = $('copy'), statusEl = $('status'), list = $('list');
 
-  let result = null;
-  let pagesLoaded = false;
+  let scope = 'page';            // 'page' | 'file'
+  let page = null;              // current Figma page { id, name }
+  let pageCount = 0;
+  const results = { page: null, file: null };  // last result per scope
+  const pending = { page: 0, file: 0 };        // id of the scan awaited per scope; 0 = idle
+  let nextId = 1;
 
   const post = (msg) => parent.postMessage({ pluginMessage: msg }, '*');
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const current = () => results[scope];
+  let progressText = '';
 
-  function setStatus(text, isError) {
-    statusEl.textContent = text;
+  function setStatus(html, isError) {
+    statusEl.innerHTML = html;
     statusEl.className = isError ? 'error' : 'summary';
   }
 
   function esc(s) {
-    return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   function badge(c) {
@@ -119,37 +148,96 @@
     return c.remote ? '<span class="badge library">Library</span>' : '<span class="badge">Local</span>';
   }
 
+  function where(r) {
+    return r.scope === 'file' ? `across ${plural(r.pageCount, 'page')}` : `on “${esc(r.pageName)}”`;
+  }
+
   // Components matching the Library-only switch (ignores the text filter).
   function scoped() {
-    return libraryOnly.checked ? result.components.filter((c) => c.remote) : result.components;
+    const r = current();
+    return libraryOnly.checked ? r.components.filter((c) => c.remote) : r.components;
   }
 
-  function updateSummary() {
+  // ---- scanning ----
+
+  function startScan() {
+    const scanId = nextId++;
+    pending[scope] = scanId;
+    progressText = '';
+    post({ type: 'scan', scope, includeNested: nested.checked, scanId });
+    update();
+  }
+
+  function setScope(next) {
+    if (scope === next) return;
+    scope = next;
+    filter.value = '';
+    // This page is quick: always fresh. Whole file only runs when asked.
+    // A whole-file scan keeps running in the background while you look at This page.
+    if (scope === 'page' && !pending.page && (!results.page || results.page.pageId !== (page && page.id))) startScan();
+    else update();
+  }
+
+  // ---- rendering ----
+
+  function update() {
+    scopePage.setAttribute('aria-pressed', scope === 'page');
+    scopeFile.setAttribute('aria-pressed', scope === 'file');
+    const r = current();
+    const busy = !!pending[scope];
+    controls.classList.toggle('busy', busy || !r);
+    rescanBtn.disabled = busy || (scope === 'file' && !r);
+    copyBtn.disabled = busy || !r || !scoped().length;
+
+    if (busy) {
+      setStatus(esc(progressText || (scope === 'file' ? 'Scanning all pages…' : 'Scanning…')));
+      if (scope === 'file') list.innerHTML = '';
+      return;
+    }
+
+    if (!r) {
+      if (scope === 'file') {
+        setStatus(`Every page in this file · ${plural(pageCount, 'page')}`);
+        list.innerHTML = `
+          <li class="intro">
+            <p><strong>Scan every page at once.</strong><br>
+            Each page has to be loaded first, so on large files this can take a while.
+            For a quick look, use <em>This page</em>.</p>
+            <button id="scanFile">Scan whole file</button>
+          </li>`;
+        $('scanFile').onclick = startScan;
+      } else {
+        setStatus('Scanning…');
+        list.innerHTML = '';
+      }
+      return;
+    }
+
     const comps = scoped();
-    const n = comps.length;
     const inst = comps.reduce((sum, c) => sum + c.count, 0);
     const what = libraryOnly.checked ? 'library component' : 'component';
-    setStatus(`${n} ${what}${n === 1 ? '' : 's'} · ${inst} instance${inst === 1 ? '' : 's'} on "${result.pageName}"`);
-    copyBtn.disabled = !n;
+    setStatus(`${plural(comps.length, what)} · ${plural(inst, 'instance')} ${where(r)}`);
+    renderList();
   }
 
-  function render() {
-    if (!result) return;
+  function renderList() {
+    const r = current();
     const q = filter.value.trim().toLowerCase();
     const items = scoped().filter((c) =>
       !q || c.name.toLowerCase().includes(q) || c.variants.some((v) => v.name.toLowerCase().includes(q))
     );
 
     if (!items.length) {
-      const empty = result.components.length === 0 ? 'No components on this page.'
-        : scoped().length === 0 ? 'No library components on this page.'
+      const place = r.scope === 'file' ? 'in this file' : 'on this page';
+      const empty = r.components.length === 0 ? `No components ${place}.`
+        : scoped().length === 0 ? `No library components ${place}.`
         : 'No matches.';
       list.innerHTML = `<li class="empty">${empty}</li>`;
       return;
     }
 
-    list.innerHTML = items.map((c, i) => `
-      <li class="item" data-i="${result.components.indexOf(c)}">
+    list.innerHTML = items.map((c) => `
+      <li class="item" data-i="${r.components.indexOf(c)}">
         <div class="head" title="Click to select all instances">
           <span class="toggle">${c.variants.length ? '▸' : ''}</span>
           <span class="name">${esc(c.name)}</span>
@@ -164,10 +252,12 @@
       </li>`).join('');
   }
 
+  // ---- events ----
+
   list.addEventListener('click', (e) => {
     const item = e.target.closest('.item');
     if (!item) return;
-    const c = result.components[+item.dataset.i];
+    const c = current().components[+item.dataset.i];
 
     if (e.target.closest('.toggle') && c.variants.length) {
       item.classList.toggle('open');
@@ -176,26 +266,28 @@
     }
     const variant = e.target.closest('.variant');
     const ids = variant ? c.variants[+variant.dataset.j].ids : c.instanceIds;
-    post({ type: 'select', pageId: result.pageId, ids });
+    post({ type: 'select', ids });
   });
 
-  scanBtn.onclick = () => {
-    scanBtn.disabled = true;
-    setStatus('Scanning…');
-    post({ type: 'scan', pageId: pageSel.value, includeNested: nested.checked });
-  };
+  scopePage.onclick = () => setScope('page');
+  scopeFile.onclick = () => setScope('file');
+  rescanBtn.onclick = startScan;
+  filter.oninput = () => current() && !pending[scope] && renderList();
+  libraryOnly.onchange = update;
 
-  filter.oninput = render;
-
-  libraryOnly.onchange = () => {
-    if (!result) return;
-    updateSummary();
-    render();
+  nested.onchange = () => {
+    // Counts depend on this setting: drop both results; rescan only the cheap one.
+    results.page = results.file = null;
+    pending.page = pending.file = 0;   // ignore scans still running with the old setting
+    if (scope === 'page') startScan();
+    else update();
   };
 
   copyBtn.onclick = () => {
-    if (!result) return;
-    const lines = [`${libraryOnly.checked ? 'Library components' : 'Components'} on "${result.pageName}"`, ''];
+    const r = current();
+    if (!r) return;
+    const lines = [`${libraryOnly.checked ? 'Library components' : 'Components'} ${
+      r.scope === 'file' ? `across ${plural(r.pageCount, 'page')}` : `on "${r.pageName}"`}`, ''];
     for (const c of scoped()) {
       lines.push(`${c.name} (${c.kind === 'missing' ? 'missing' : c.remote ? 'library' : 'local'}) — ${c.count}`);
       for (const v of c.variants) lines.push(`    ${v.name} — ${v.count}`);
@@ -207,38 +299,35 @@
     document.execCommand('copy');
     ta.remove();
     setStatus('Copied to clipboard.');
+    setTimeout(() => !pending[scope] && update(), 1500);
   };
 
   onmessage = (event) => {
     const msg = event.data.pluginMessage;
     if (!msg) return;
 
-    if (msg.type === 'pages') {
-      const prev = pageSel.value;
-      const current = msg.pages.find((p) => p.id === msg.currentPageId);
-      pageSel.innerHTML =
-        `<option value="__current__">Current page${current ? ` (${esc(current.name)})` : ''}</option>` +
-        msg.pages.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
-      pageSel.value = pagesLoaded && msg.pages.some((p) => p.id === prev) ? prev : '__current__';
-      pagesLoaded = true;
-      // On "Current page", a result from another page is stale: clear it.
-      if (result && pageSel.value === '__current__' && result.pageId !== msg.currentPageId) {
-        result = null;
-        list.innerHTML = '';
-        filter.value = '';
-        copyBtn.disabled = true;
-        setStatus('Press Scan to scan this page.');
-      }
+    if (msg.type === 'page') {
+      const changed = !page || page.id !== msg.page.id;
+      page = msg.page;
+      pageCount = msg.pageCount;
+      if (changed && scope !== 'page') pending.page = 0;  // that scan is for the old page
+      if (scope === 'page' && changed) { filter.value = ''; startScan(); }
+      else if (scope === 'page' && pending.page) {}  // a scan of this page is under way
+      else update();
     } else if (msg.type === 'progress') {
-      setStatus(`Scanning… ${msg.done} / ${msg.total}`);
+      if (msg.scanId !== pending[scope]) return;
+      progressText = msg.text;
+      setStatus(esc(msg.text));
     } else if (msg.type === 'result') {
-      result = msg;
-      scanBtn.disabled = false;
-      updateSummary();
-      render();
+      if (msg.scanId !== pending[msg.scope]) return;   // superseded by a newer scan
+      results[msg.scope] = msg;
+      pending[msg.scope] = 0;
+      if (msg.scope === scope) update();
     } else if (msg.type === 'error') {
-      scanBtn.disabled = false;
-      setStatus(msg.message, true);
+      const s = msg.scanId === pending.file ? 'file' : msg.scanId === pending.page ? 'page' : null;
+      if (msg.scanId && !s) return;
+      if (s) pending[s] = 0;
+      if (!s || s === scope) { update(); setStatus(esc(msg.message), true); }
     }
   };
 
