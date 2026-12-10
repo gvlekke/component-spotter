@@ -2,7 +2,7 @@
 
 Versions follow the Figma Community release numbers (v1, v2, …).
 
-## Unreleased
+## v2 — 2026-12-10
 
 ### Added
 - **Whole file** scan: count components across every page at once. It loads every page, so it can be slow on large files and only runs when you press **Scan whole file**.
