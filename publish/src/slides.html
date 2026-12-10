@@ -65,6 +65,10 @@
   .panel .box.on { background: var(--blue); border-color: var(--blue); }
   .panel .box.on::after { content: ''; width: 6px; height: 3px; border-left: 1.5px solid #fff; border-bottom: 1.5px solid #fff; transform: rotate(-45deg) translate(1px,-1px); }
   .panel .summary { color: #666; }
+  .panel .seg { flex: 1; display: flex; padding: 2px; gap: 2px; border-radius: 6px; background: #f0f0f0; }
+  .panel .seg span { flex: 1; height: 24px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-weight: 500; color: #666; }
+  .panel .seg span.on { background: #fff; color: #333; box-shadow: 0 0 0 1px #e5e5e5; }
+  .panel .icon-btn { width: 28px; height: 28px; flex: none; border: 1px solid #e5e5e5; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 14px; }
   .panel .item { border-bottom: 1px solid #e5e5e5; }
   .panel .head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
   .panel .head.hl { background: #E5F4FF; }
@@ -114,8 +118,14 @@
     return c.remote ? '<span class="badge library">Library</span>' : '<span class="badge">Local</span>';
   }
 
-  function panel({ libraryOnly = false, nested = false, open = null, highlight = null, filter = '', limit = 99 } = {}) {
-    const comps = COMPONENTS.filter((c) => !libraryOnly || c.remote);
+  // Whole-file totals: same components, more of them.
+  const FILE = COMPONENTS.map((c) => Object.assign({}, c, {
+    count: c.count * 9 + 3, variants: c.variants.map(([n, k]) => [n, k * 9 + 1]),
+  }));
+
+  function panel({ scope = 'page', libraryOnly = false, nested = false, open = null, highlight = null, filter = '', limit = 99 } = {}) {
+    const comps = (scope === 'file' ? FILE : COMPONENTS).filter((c) => !libraryOnly || c.remote);
+    const where = scope === 'file' ? 'across 14 pages' : 'on “Checkout flow”';
     const inst = comps.reduce((s, c) => s + c.count, 0);
     const label = libraryOnly ? 'library component' : 'component';
     const rows = comps.slice(0, limit).map((c) => `
@@ -131,13 +141,16 @@
       <div class="panel">
         <div class="titlebar">Component Spotter</div>
         <div class="controls">
-          <div class="row"><div class="field">Checkout flow <span style="color:#999">⌄</span></div><div class="btn">Scan</div></div>
           <div class="row">
-            <span class="check"><span class="box ${nested ? 'on' : ''}"></span> Include nested instances</span>
+            <div class="seg"><span class="${scope === 'page' ? 'on' : ''}">This page</span><span class="${scope === 'file' ? 'on' : ''}">Whole file</span></div>
+            <div class="icon-btn">↻</div>
+          </div>
+          <div class="summary">${comps.length} ${label}s · ${inst} instances ${where}</div>
+          <div class="row">
+            <span class="check"><span class="box ${nested ? 'on' : ''}"></span> Include nested</span>
             <span class="check"><span class="box ${libraryOnly ? 'on' : ''}"></span> Library only</span>
           </div>
           <div class="row"><div class="field ${filter ? '' : 'ph'}">${filter || 'Filter components…'}</div><div class="btn sec">Copy</div></div>
-          <div class="summary">${comps.length} ${label}s · ${inst} instances on "Checkout flow"</div>
         </div>
         ${rows}
       </div>`;
@@ -151,7 +164,7 @@
         <div>
           <div class="brand"><img src="${ICON}"><span>Component Spotter</span></div>
           <h1>See every component on a page.</h1>
-          <p class="lead">Pick a page, press Scan, and get a counted list of every component and variant in use.</p>
+          <p class="lead">Open it and get a counted list of every component and variant on the current page — or across the whole file.</p>
         </div>
         <div class="visual">${panel({ open: 'Button', limit: 5 })}</div>
       </div>`,
@@ -161,7 +174,7 @@
         <div>
           <div class="eyebrow">01 — Audit</div>
           <h2>Every component, counted.</h2>
-          <p class="lead">One row per component or component set, sorted by usage. Badges show whether it comes from a library, lives in this file, or has gone missing.</p>
+          <p class="lead">The current page is scanned the moment you open the plugin. One row per component, sorted by usage, with badges for library, local or missing.</p>
         </div>
         <div class="visual">${panel()}</div>
       </div>`,
@@ -184,6 +197,16 @@
           <p class="lead">Hide local and missing components to check how much of a page really uses your design system.</p>
         </div>
         <div class="visual">${panel({ libraryOnly: true })}</div>
+      </div>`,
+
+    file: () => `
+      <div class="slide">
+        <div>
+          <div class="eyebrow">05 — Whole file</div>
+          <h2>Zoom out to the whole file.</h2>
+          <p class="lead">Switch to Whole file to count components across every page at once. Click a row to jump to its instances, wherever they are.</p>
+        </div>
+        <div class="visual">${panel({ scope: 'file', libraryOnly: true })}</div>
       </div>`,
 
     select: () => {

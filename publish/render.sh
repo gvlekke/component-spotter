@@ -12,7 +12,7 @@ shot icon.png 128 128 "$SRC/icon.html"
 cp icon.png src/icon.png
 shot cover.png 1920 1080 "$SRC/slides.html?s=cover"
 i=1
-for s in list variants library select; do
+for s in list variants library select file; do
   shot "carousel-$i-$s.png" 1920 1080 "$SRC/slides.html?s=$s"
   i=$((i+1))
 done
